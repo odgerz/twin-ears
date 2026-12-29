@@ -1,0 +1,62 @@
+name: decode-pngs
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  decode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Decode screenshots and remove workflow
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for f in screenshots/*.png.b64; do
+            base64 -d "$f" > "${f%.b64}"
+            rm -f "$f"
+          done
+          rm -f .github/workflows/decode-pngs.yml
+          rmdir .github/workflows 2>/dev/null || true
+          rmdir .github 2>/dev/null || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git update-index --chmod=+x run.sh
+          git diff --cached --quiet || git commit -m "Decode screenshot PNGs and remove staging files"
+          git push origin HEAD:main
+      - name: Package source tarball
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pkg
+          git archive --format=tar --prefix=twin-ears-1.0.0/ HEAD | gzip -n -9 > /tmp/pkg/twin-ears-1.0.0.tar.gz
+          tar tzvf /tmp/pkg/twin-ears-1.0.0.tar.gz
+      - name: Create v1.0.0 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > /tmp/notes.md <<'NOTES_EOF'
+twin-ears 1.0.0
+
+First public release. twin-ears is a 2.4 GHz Wi-Fi scope for the Linux terminal that compares what two Wi-Fi adapters hear. It uses ordinary, unprivileged NetworkManager scan results through nmcli, with only the Python 3 standard library and curses. The "spectrum" is estimated from scan results, not a true RF spectrum.
+
+- Mirrored spectrum: ear A's estimated band energy grows up from the channel ruler, ear B's grows down
+- Waterfall of estimated band energy over time, newest scan on top
+- Overlap-weighted congestion scores for channels 1 / 6 / 11 and a "quietest" pick
+- Ear vs ear: radios both adapters hear, ones only one hears, and the average signal gap
+- Auto-detects up to two Wi-Fi devices known to NetworkManager, or uses the ones picked with `--iface`
+- `--demo` uses made-up radios and works with no adapters
+
+Run from source:
+```sh
+tar xzf twin-ears-1.0.0.tar.gz && cd twin-ears-1.0.0
+./run.sh --demo
+```
+NOTES_EOF
+          if gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release v1.0.0 already exists; leaving it alone"
+            exit 0
+          fi
+          gh release create v1.0.0 /tmp/pkg/twin-ears-1.0.0.tar.gz --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" --title "twin-ears 1.0.0" --notes-file /tmp/notes.md
